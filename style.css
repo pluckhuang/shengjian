@@ -129,3 +129,6 @@ footer {padding:26px 0}
 #chapters {max-height:190px;overflow:auto;margin-top:12px}
 #chapters button {display:block;width:100%;text-align:left;font-size:13px;padding:9px;border-radius:8px;overflow-wrap:anywhere}
 #chapters button[aria-pressed=true] {background:#fff1eb;color:#963820}
+
+#batchFiles {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#batchFiles a {border:1px solid var(--line);padding:5px 10px;border-radius:9px}

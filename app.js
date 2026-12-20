@@ -29,7 +29,7 @@ let activeTake = null;
 let narration = null;
 let recommended = null;
 let exampleIndex = 0;
-let plannedMood = null;
+const plannedMoods = new Map();
 let sceneExample = 0;
 const scenes = [
   '女儿推开家门，妈妈看到了失散十年终于平安归来的孩子。她笑着冲过去拥抱女儿。说话人是妈妈。',
@@ -134,12 +134,13 @@ function update() {
   $('clear').hidden = !used.length;
   $('useDemo').hidden = !!used.length;
   const length = Array.from($('script').value).length;
-  $('length').textContent = length + ' / ' + scriptLimit;
-  $('length').classList.toggle('error',length > scriptLimit);
+  $('length').textContent = length + ' 字';
   $('script').classList.toggle('longText',length > 120);
-  message('scriptInfo', length > scriptLimit ? '超过上限 ' + (length-scriptLimit) + ' 字，请缩短台词。' :
-    length > 120 ? '将分 ' + splitScript($('script').value).length + ' 段检查并合成一份 WAV。整篇共用一种情绪。' :
-    '最多 3000 字。长台词将按句分段配音，合并为一份 WAV。',length > scriptLimit);
+  const plan = planScript($('script').value);
+  const batchInfo = plan.batches.length > 1 ? '已自动分为 ' + plan.batches.length + ' 批，' : '';
+  message('scriptInfo',length > 120 ?
+    batchInfo + '共 ' + plan.parts.length + ' 段。将按顺序配音、检查并合并。' :
+    '可直接粘贴全文。超过 3000 字将自动分批。');
   $('audioOnly').disabled = locked;
   $('withText').disabled = locked;
   for (const c of clips) {
@@ -166,6 +167,9 @@ function releaseTakes() {
 function invalidate() {
   releaseTakes();
   if (narration?.url) URL.revokeObjectURL(narration.url);
+  for (const link of $('batchFiles').querySelectorAll('a')) URL.revokeObjectURL(link.href);
+  $('batchFiles').replaceChildren();
+  $('batchFiles').hidden = true;
   narration = null;
   $('chapters').replaceChildren();
   $('chapters').hidden = true;
@@ -438,7 +442,7 @@ $('useDemo').onclick = async () => {
 };
 $('clear').onclick = () => { clips.forEach(c => setClip(c)); };
 function changeScene() {
-  plannedMood = null;
+  plannedMoods.clear();
   invalidate();
   message('plan', $('emotion').value ? '将按你指定的「' + $('emotion').value + '」配音和检查。' : '');
 }
@@ -455,22 +459,24 @@ $('sceneDemo').onclick = () => {
   changeScene();
 };
 
-async function readScene() {
+async function readScene(plan, index) {
   if ($('emotion').value) return $('emotion').value;
   const context = $('context').value.trim();
   if (!context) return null;
-  if (!plannedMood) {
-    message('plan','正在本机分析角色和剧情…');
+  const label = plan.batches.length > 1 ? '第 ' + (index+1) + ' / ' + plan.batches.length + ' 批 · ' : '';
+  if (!plannedMoods.has(index)) {
+    message('plan',label + '正在本机分析角色和剧情…');
     try {
-      const reply = await post('direct', JSON.stringify({context, text:$('script').value}));
-      plannedMood = await reply.json();
-      message('plan','建议用「' + plannedMood.emotion + '」配音。' + plannedMood.reason);
+      const reply = await post('direct', JSON.stringify({context, text:plan.batches[index]}));
+      plannedMoods.set(index, await reply.json());
     } catch (err) {
-      message('plan',err.message,true);
+      message('plan',label + err.message,true);
       throw err;
     }
   }
-  return plannedMood.emotion;
+  const mood = plannedMoods.get(index);
+  message('plan',label + '建议用「' + mood.emotion + '」配音。' + mood.reason);
+  return mood.emotion;
 }
 
 $('analyze').onclick = async () => {
@@ -479,7 +485,13 @@ $('analyze').onclick = async () => {
     changeScene();
   }
   lock(true);
-  try { await readScene(); }
+  try {
+    const plan = planScript($('script').value);
+    for (let i=0; i<plan.batches.length; i++) await readScene(plan,i);
+    if (plan.batches.length > 1) {
+      message('plan',plan.batches.map((_,i)=>'第 ' + (i+1) + ' 批 · ' + plannedMoods.get(i).emotion).join('，'));
+    }
+  }
   catch { /* readScene already displayed the error. */ }
   finally { lock(false); }
 };
@@ -893,9 +905,8 @@ function finishTakes(error, stopReason) {
 
 $('create').onclick = async () => {
   if (!/[\p{L}\p{N}]/u.test($('script').value)) return message('status','请先输入配音台词。',true);
-  let parts;
-  try { parts = splitScript($('script').value); }
-  catch (error) { return message('status',error.message,true); }
+  const plan = planScript($('script').value);
+  const {parts} = plan;
   let reference;
   lock(true);
   pauseAudio();
@@ -910,14 +921,14 @@ $('create').onclick = async () => {
   let error = '';
   let stopReason;
   try {
-    const emotion = await readScene();
-    const request = {text:parts[0], ...reference};
-    if (emotion) request.emotion = emotion;
     if (parts.length > 1) {
-      narration = {request,parts,completed:[],url:null};
+      narration = {request:reference,...plan,completed:[],batchStart:0,url:null};
       await runNarration();
       return;
     }
+    const emotion = await readScene(plan,0);
+    const request = {text:parts[0], ...reference};
+    if (emotion) request.emotion = emotion;
     stopReason = await generateTakes(request);
   } catch(err) {
     error = err.message;
@@ -1036,12 +1047,28 @@ function showChapter(part) {
   }
 }
 
+function publishBatch(job, batch) {
+  const start = job.batchStart;
+  const segments = job.completed.slice(start);
+  const link = document.createElement('a');
+  link.download = '声间-第' + (batch+1) + '批.wav';
+  link.href = URL.createObjectURL(joinSegments(segments));
+  link.textContent = '下载第 ' + (batch+1) + ' 批';
+  $('batchFiles').append(link);
+  $('batchFiles').hidden = false;
+  job.batchStart = job.completed.length;
+}
+
 function renderNarration() {
   const {completed,parts} = narration;
-  if (!completed.length) return;
+  if (!completed.length) return true;
   const complete = completed.length === parts.length;
   const combined = joinSegments(completed);
   if (narration.url) URL.revokeObjectURL(narration.url);
+  if (!combined) {
+    $('result').hidden = true;
+    return false;
+  }
   narration.url = URL.createObjectURL(combined);
   $('output').src = narration.url;
   $('save').href = narration.url;
@@ -1054,7 +1081,8 @@ function renderNarration() {
   for (const [i,part] of completed.entries()) {
     const button = document.createElement('button');
     part.button = button;
-    button.textContent = '第 ' + (i+1) + ' 段 · ' + formatTime(part.offset) + ' · ' + part.label +
+    const prefix = narration.batches.length > 1 ? '第 ' + (narration.batchOf[i]+1) + ' 批 · ' : '';
+    button.textContent = prefix + '第 ' + (i+1) + ' 段 · ' + formatTime(part.offset) + ' · ' + part.label +
       '　' + part.text.slice(0,18) + (part.text.length>18 ? '…' : '');
     button.title = part.text;
     button.onclick = () => {
@@ -1065,6 +1093,7 @@ function renderNarration() {
     $('chapters').append(button);
   }
   showChapter(completed.find(part=>part.label!=='未见异常') || completed[0]);
+  return true;
 }
 
 async function runNarration() {
@@ -1079,9 +1108,14 @@ async function runNarration() {
     while (job.completed.length < job.parts.length && !job.pause) {
       const index = job.completed.length;
       const text = job.parts[index];
-      $('progress').textContent = '正在配音 · 第 ' + (index+1) + ' / ' + job.parts.length + ' 段';
+      const batch = job.batchOf[index];
+      const prefix = job.batches.length > 1 ? '第 ' + (batch+1) + ' / ' + job.batches.length + ' 批 · ' : '';
+      $('progress').textContent = prefix + '第 ' + (index+1) + ' / ' + job.parts.length + ' 段';
+      const emotion = await readScene(job,batch);
+      const request = {...job.request,text};
+      if (emotion) request.emotion = emotion;
       try {
-        await generateTakes({...job.request,text});
+        await generateTakes(request);
       } catch (err) {
         if (!chooseTake()) throw err;
         error = err.message;
@@ -1091,6 +1125,7 @@ async function runNarration() {
       const audio = await readSegment(chosen.audio);
       job.completed.push({...audio,text,report:chosen.report,label:takeLabel(chosen)});
       releaseTakes();
+      if (job.batches.length > 1 && job.batchOf[index+1] !== batch) publishBatch(job,batch);
       if (error) break;
     }
   } catch (err) {
@@ -1106,8 +1141,12 @@ async function runNarration() {
     $('pauseScript').disabled = false;
     $('narrationControls').hidden = done;
     $('action').textContent = '重新生成配音';
-    renderNarration();
-    const progress = done ? '已合并全部 ' + count + ' 段，可下载完整 WAV。' :
+    if (!renderNarration()) {
+      message('status','总时长超出单份 WAV 的容量，请按批次下载已完成的音频。' + error,true);
+      return;
+    }
+    const batchInfo = job.batches.length > 1 ? job.batches.length + ' 批，共 ' : '';
+    const progress = done ? '已合并全部 ' + batchInfo + count + ' 段，可下载完整 WAV。' :
       '配音已暂停。' + (count ? '可先下载已完成的 ' + count + ' 段。' : '');
     message('status',progress + (remaining ? remaining + ' 段建议回听。' : '') + error,Boolean(error));
   }

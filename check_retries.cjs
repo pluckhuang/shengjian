@@ -16,7 +16,7 @@ const unclear = {status:'incomplete', issues:[{kind:'unclear', start:0, message:
     page.setDefaultTimeout(120000);
     const errors = [];
     page.on('pageerror',e => errors.push(e.message));
-    await page.goto('http://127.0.0.1:18746/');
+    await page.goto(process.env.SHENGJIAN_TEST_URL || 'http://127.0.0.1:18746/');
     await page.click('#useDemo');
     await page.waitForSelector('#create:enabled');
     const variants = page.locator('#versions button');

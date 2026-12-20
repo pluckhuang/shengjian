@@ -1,10 +1,9 @@
 'use strict';
 
 // Keep model calls within the original, individually reviewed 120-character limit.
-const scriptLimit = 3000;
+const batchLimit = 3000;
 function splitScript(text) {
   const chars = Array.from(text);
-  if (chars.length > scriptLimit) throw new Error('台词超过 3000 字，请缩短后再生成。');
   if (chars.length <= 120) return [text];
   const parts = [];
   const word = /[\p{L}\p{N}]/u;
@@ -30,6 +29,26 @@ function splitScript(text) {
   return parts.filter(part => word.test(part));
 }
 
+// Pack whole synthesis segments so a batch boundary never adds another cut.
+function planScript(text) {
+  const parts = splitScript(text);
+  const batches = [];
+  const batchOf = [];
+  let size = 0;
+  for (const part of parts) {
+    const length = Array.from(part).length;
+    if (!batches.length || size + length > batchLimit) {
+      batches.push('');
+      size = 0;
+    }
+    const index = batches.length - 1;
+    batchOf.push(index);
+    batches[index] += part;
+    size += length;
+  }
+  return {parts,batches,batchOf};
+}
+
 const pcmRate = 24000;
 async function readSegment(blob) {
   // The local engine always emits a 44-byte PCM header followed by mono int16.
@@ -47,7 +66,7 @@ async function readSegment(blob) {
   while (left < right && Math.abs(pcm[left]) < 100) left++;
   while (right > left && Math.abs(pcm[right-1]) < 100) right--;
   if (right === left) throw new Error('这段没有清晰的声音，请重试。');
-  return {header:bytes.slice(0,44),pcm,left,right};
+  return {header:bytes.slice(0,44),pcm:blob.slice(44),left,right};
 }
 
 function joinSegments(segments) {
@@ -64,12 +83,15 @@ function joinSegments(segments) {
       frames += silence.length;
     }
     const start = i ? Math.max(0,part.left - 960) : 0;
-    const end = i === segments.length-1 ? part.pcm.length : Math.min(part.pcm.length,part.right + 960);
+    const end = i === segments.length-1 ? part.pcm.size/2 : Math.min(part.pcm.size/2,part.right + 960);
     part.offset = frames / pcmRate;
     part.trim = start / pcmRate;
-    pieces.push(part.pcm.subarray(start,end));
+    pieces.push(part.pcm.slice(start*2,end*2));
     frames += end-start;
   }
+  // RIFF stores its length in an unsigned 32-bit field. Keep the individual
+  // batch downloads available instead of emitting a corrupt full-length file.
+  if (36 + frames * 2 > 0xffffffff) return null;
   const view = new DataView(header);
   view.setUint32(4,36 + frames*2,true);
   view.setUint32(40,frames*2,true);
