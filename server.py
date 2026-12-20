@@ -1,0 +1,117 @@
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+import traceback
+import webbrowser
+import sys
+
+from urllib.parse import quote
+from feedback import retry_plan
+from scene import Director, validate_style
+from engine import Synthesizer, inspect_output, prepare, refine_take, transcribe
+
+BASE = Path(__file__).resolve().parent
+PORT = 18746
+ADDRESS = f"127.0.0.1:{PORT}"
+URL = f"http://{ADDRESS}"
+ASSETS = {
+    **{f"/take{n}.wav": (f"demo/{n}.wav", "audio/wav") for n in (1, 2, 3)},
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/demo.wav": ("demo/output.wav", "audio/wav"),
+    "/source.wav": ("demo/source.wav", "audio/wav"),
+}
+engine = Synthesizer()
+director = Director()
+worker = ThreadPoolExecutor(max_workers=1)
+busy = threading.Lock()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, data, content_type, status=200, note=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        if note:
+            self.send_header("X-Adjustment", quote(note))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def message(self, msg, code=400):
+        self.reply(json.dumps({"message": msg}, ensure_ascii=False).encode(), "application/json", code)
+
+    def do_GET(self):
+        if self.headers.get("Host") != ADDRESS or self.path not in ASSETS:
+            return self.send_error(404)
+        filename, mime = ASSETS[self.path]
+        path = BASE / filename
+        if not path.is_file():
+            return self.send_error(404)
+        self.reply(path.read_bytes(), mime)
+
+    def do_POST(self):
+        if (self.headers.get("Host") != ADDRESS or self.headers.get("Origin") != URL
+                or self.headers.get("X-Shengjian") != "1"):
+            return self.send_error(403)
+        if self.path not in ("/synthesize", "/transcribe", "/inspect", "/direct"):
+            return self.send_error(404)
+        length = self.headers.get("Content-Length", "")
+        # The review request includes the reference clips and the full generated WAV.
+        limit = 40_000_000 if self.path in ("/inspect", "/synthesize") else 35_000_000
+        if not length.isdigit() or not 0 < int(length) <= limit:
+            return self.message("文件太大，请每段控制在 8 MB 内。", 413)
+        if not busy.acquire(blocking=False):
+            return self.message("正在处理另一段录音，请稍后重试。", 409)
+        try:
+            self.connection.settimeout(60)
+            body = self.rfile.read(int(length))
+            if self.path == "/transcribe":
+                return self.message(transcribe(body), 200)
+            if self.path == "/inspect":
+                report = inspect_output(json.loads(body))
+                return self.reply(json.dumps(report).encode(), "application/json")
+            data = json.loads(body)
+            if self.path == "/direct":
+                plan = worker.submit(director.analyze, data).result()
+                return self.reply(json.dumps(plan).encode(), "application/json")
+            args = prepare(data)
+            emotion = validate_style(data["emotion"]) if data.get("emotion") else None
+            history = data.get("feedback", [])
+            plan = retry_plan(emotion, history)
+            attempt = data.get("attempt", 1)
+            if attempt not in (1, 2, 3) or (history and len(history) != attempt - 1):
+                raise ValueError("配音次数无效。")
+            if "baseAudio" in data and history:
+                result, note = worker.submit(refine_take, args[0], data).result()
+                return self.reply(result, "audio/wav", note=note)
+            result = worker.submit(engine.generate, *args, emotion, attempt, plan).result()
+            self.reply(result, "audio/wav", note=plan.get("note"))
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            self.message(str(exc) if isinstance(exc, ValueError) and str(exc)[:1] > "z" else "请检查录音、原文和台词。")
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            traceback.print_exc()
+            if self.path == "/direct":
+                self.message("剧情分析不可用。你可以手动选择角色情绪。", 500)
+            else:
+                self.message("配音失败，请缩短录音或台词，再试一次。", 500)
+        finally:
+            busy.release()
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"声间已启动  {URL}  按 Control+C 退出", flush=True)
+    if "--open" in sys.argv:
+        webbrowser.open(URL)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
