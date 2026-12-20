@@ -12,6 +12,7 @@ const examples = [
   '今天的故事就讲到这里。晚安，明天见。'
 ];
 const clips = [];
+let audioOnly = true;
 let locked = false;
 let currentRecording;
 const maxTakes = 3;
@@ -114,6 +115,12 @@ function update() {
   $('clear').hidden = !used.length;
   $('useDemo').hidden = !!used.length;
   $('length').textContent = $('script').value.length + ' / 120';
+  $('audioOnly').disabled = locked;
+  $('withText').disabled = locked;
+  for (const c of clips) {
+    c.text.hidden = audioOnly;
+    c.prompt.hidden = Boolean(c.blob) || audioOnly;
+  }
   $('refine').disabled = locked;
   $('clear').disabled = locked;
   $('useDemo').disabled = locked;
@@ -139,7 +146,7 @@ function invalidate() {
   $('action').textContent = '生成配音';
   update();
   message('status', !selected().length ? 'AI 会检查台词、音色和语气，有疑点时先试最多 3 版，再按需自动微调最多 4 次。' :
-    $('rights').hidden ? '已载入示例。发现疑点会自动重试，先试最多 3 版，再按需自动微调最多 4 次。' : '请核对录音原文，确保文字和声音一致。');
+    $('rights').hidden ? '已载入示例。发现疑点会自动重试，先试最多 3 版，再按需自动微调最多 4 次。' : audioOnly ? '录音已就绪。确认授权后即可生成配音。' : '请核对录音原文，确保文字和声音一致。');
 }
 async function post(endpoint, body) {
   const response = await fetch('/'+endpoint, {method:'POST', headers:{'X-Shengjian':'1'}, body});
@@ -164,17 +171,53 @@ function setClip(c, blob=null, text='', demo=false) {
   message('notice','');
   invalidate();
 }
-async function accept(c, blob, recorded) {
+async function switchMode(direct) {
+  if (locked || direct === audioOnly) return;
+  audioOnly = direct;
+  $('audioOnly').setAttribute('aria-pressed', String(direct));
+  $('withText').setAttribute('aria-pressed', String(!direct));
+  $('modeHint').textContent = direct
+    ? '导入同一个人的 1 至 3 段清晰录音，无需提供原文。建议每段 4 至 8 秒。'
+    : '可以照读提示，也可导入录音。本机会转写原文，请核对后再生成。';
+  invalidate();
+  message('notice','');
+  if (direct) return;
   lock(true);
   try {
-    if (blob.size > 8000000) throw new Error('请导入小于 8 MB 的文件。');
-    message('notice','正在本机识别第 '+(c.index+1)+' 段录音…');
-    const response = await post('transcribe', blob);
-    const text = (await response.json()).message;
-    setClip(c, blob, text || (recorded ? lines[c.index] : ''));
-    if (!text) message('notice','未能自动转写，请手动填写并核对录音原文。',true);
+    for (const c of selected()) {
+      if (c.text.value.trim()) continue;
+      message('notice','正在本机转写录音…');
+      c.text.value = (await (await post('transcribe', c.blob)).json()).message;
+    }
+    const missing = selected().some(c => !c.text.value.trim());
+    message('notice', missing ? '有录音未能转写，请补充原文或切回直接用录音。' : '', missing);
+  } catch (err) { message('notice',err.message,true); }
+  finally { lock(false); }
+}
+$('audioOnly').onclick = () => switchMode(true);
+$('withText').onclick = () => switchMode(false);
+
+async function accept(c, files) {
+  const targets = [c, ...clips.filter(item => item !== c && !item.blob)];
+  if (files.length > targets.length) {
+    return message('notice','位置不足，请减少文件数量或先删除不用的录音。',true);
+  }
+  lock(true);
+  try {
+    const ready = [];
+    for (const blob of files) {
+      if (blob.size > 8000000) throw new Error('请导入小于 8 MB 的文件。');
+      message('notice',audioOnly ? '正在检查录音格式和时长…' : '正在本机转写录音…');
+      const response = await post(audioOnly ? 'validate' : 'transcribe', blob);
+      const text = audioOnly ? '' : (await response.json()).message;
+      ready.push({blob,text});
+    }
+    ready.forEach(({blob,text},i) => setClip(targets[i],blob,text));
+    if (!audioOnly && ready.some(item => !item.text)) {
+      message('notice','有录音未能转写，请填写原文或切回直接用录音。',true);
+    }
   } catch (err) {
-    message('notice', err.message, true);
+    message('notice',err.message,true);
   } finally { lock(false); }
 }
 async function record(c) {
@@ -206,7 +249,7 @@ async function record(c) {
       currentRecording = null;
       c.mic.classList.remove('active');
       c.label.textContent = c.blob ? '重录' : '录音';
-      accept(c,new Blob(chunks,{type:recorder.mimeType}),true);
+      accept(c,[new Blob(chunks,{type:recorder.mimeType})]);
     };
     recorder.start();
     currentRecording = c;
@@ -238,8 +281,8 @@ lines.forEach((line,index) => {
   const upload = find('[type=file]');
   find('.upload').onclick = () => upload.click();
   upload.onchange = () => {
-    const file = upload.files[0];
-    if (file && !locked) accept(c,file,false);
+    const files = Array.from(upload.files);
+    if (files.length && !locked) accept(c,files);
     upload.value = '';
   };
   c.remove.onclick = () => setClip(c);
@@ -716,7 +759,7 @@ $('create').onclick = async () => {
   const used = selected();
   if (!used.length) return message('status','请先录音、导入文件或点击「用示例试配」。',true);
   if (used.some(c => c.demo) && !used.every(c => c.demo)) return message('status','请删掉剩余的示例，保留同一个人的录音。',true);
-  if (used.some(c => !c.text.value.trim())) return message('status','请补全录音对应的原文。',true);
+  if (!audioOnly && used.some(c => !c.text.value.trim())) return message('status','请补全录音对应的原文。',true);
   if (!$('script').value.trim()) return message('status','请先输入配音台词。',true);
   const consent = $('rights').hidden || $('consent').checked;
   if (!consent) return message('status','请先确认你有权使用这些录音。',true);
@@ -730,10 +773,10 @@ $('create').onclick = async () => {
   let stopReason;
   try {
     const clips = await Promise.all(used.map(async c => ({
-      text:c.text.value.trim(), audio:await encode(c.blob)
+      ...(audioOnly ? {} : {text:c.text.value.trim()}), audio:await encode(c.blob)
     })));
     const emotion = await readScene();
-    const request = {text:script, clips, consent};
+    const request = {text:script, clips, consent, referenceMode:audioOnly ? 'audio' : 'transcript'};
     if (emotion) request.emotion = emotion;
     stopReason = await generateTakes(request);
   } catch(err) {

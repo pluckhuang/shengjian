@@ -10,7 +10,7 @@ import sys
 from urllib.parse import quote
 from feedback import retry_plan
 from scene import Director, validate_style
-from engine import Synthesizer, inspect_output, prepare, refine_take, transcribe
+from engine import decode, Synthesizer, inspect_output, prepare, refine_take, transcribe
 
 BASE = Path(__file__).resolve().parent
 PORT = 18746
@@ -59,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get("Host") != ADDRESS or self.headers.get("Origin") != URL
                 or self.headers.get("X-Shengjian") != "1"):
             return self.send_error(403)
-        if self.path not in ("/synthesize", "/transcribe", "/inspect", "/direct"):
+        if self.path not in ("/synthesize", "/transcribe", "/validate", "/inspect", "/direct"):
             return self.send_error(404)
         length = self.headers.get("Content-Length", "")
         # The review request includes the reference clips and the full generated WAV.
@@ -71,6 +71,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(60)
             body = self.rfile.read(int(length))
+            if self.path == "/validate":
+                decode(body)
+                return self.message("录音可用", 200)
             if self.path == "/transcribe":
                 return self.message(transcribe(body), 200)
             if self.path == "/inspect":

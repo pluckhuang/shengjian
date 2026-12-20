@@ -41,6 +41,7 @@ const fs = require('node:fs');
   console.log(out.suggestedFilename());
   await p.click('#clear');
   assert(await p.isHidden('#result'));
+  await p.click('#withText');
   const first = p.locator('article').first();
   await first.locator('.mic').click();
   await p.waitForSelector('.mic.active');

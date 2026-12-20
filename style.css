@@ -1,108 +1,102 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>声间 · 本地配音</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
-<script defer src="app.js"></script>
-</head>
-<body>
-<header><div class="shell row">
-  <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>声间</div>
-  <span class="local"><i></i>仅在本机运行</span>
-</div></header>
-<main class="shell">
-  <section class="intro">
-    <div><h1>用你的声音，<br>说一段新台词<span>。</span></h1>
-    <p>录下几句话，输入想说的内容，就能试听配音。</p></div>
-    <div class="demo">
-      <div class="row"><strong>先听听效果</strong><div class="switch"><button id="original" aria-pressed="false">参考原声</button><button id="cloned" aria-pressed="true">AI 配音</button></div></div>
-      <div class="player"><button id="playDemo" aria-label="播放示例"></button><canvas id="wave" width="850" height="112" aria-label="示例波形"></canvas><time id="duration"></time></div>
-      <small id="caption">示例使用 Mac 系统朗读</small>
-    </div>
-  </section>
-  <div class="workspace">
-    <section class="panel samples">
-      <div class="row"><h2>参考录音 <span id="count">0 / 3</span></h2><button id="useDemo" class="plain">用示例试配</button><button hidden id="clear" class="plain" disabled>清空录音</button></div>
-      <p>同一个人，每段建议 4 至 8 秒。照读下面的句子，或导入自己的录音。</p>
-      <div id="clips"></div>
-      <p id="notice" role="status"></p>
-    </section>
-    <section class="panel compose">
-      <div class="row"><h2>配音台词</h2><button id="example" class="plain">换一句</button></div>
-      <div class="editor"><textarea id="script" aria-label="配音台词" maxlength="120" placeholder="写下想让这个声音说的话…">昨晚的雨停了，山谷里升起了薄雾。我们出发吧！</textarea><span id="length"></span></div>
-      <section class="scene">
-        <div class="row"><label for="context">剧情与角色 <small>选填</small></label><button id="sceneDemo" class="plain">载入示例台词和剧情</button></div>
-        <textarea id="context" maxlength="900" placeholder="谁在说话？刚发生了什么？可贴前后对白，这些内容不会被朗读。"></textarea>
-        <div class="row">
-          <label for="emotion">角色情绪</label>
-          <select id="emotion">
-            <option value="">根据剧情判断</option>
-            <option>喜悦</option><option>悲伤</option><option>愤怒</option>
-            <option>害怕</option><option>惊讶</option><option>平静</option>
-          </select>
-          <button class="plain" id="analyze">分析剧情</button>
-        </div>
-        <p id="plan" role="status"></p>
-      </section>
-      <label class="consent" id="rights"><input type="checkbox" id="consent">我使用本人的声音，或已获得说话人授权。</label>
-      <button class="primary" id="create"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="action">生成配音</span></button>
-      <p id="status" role="status">AI 会检查台词、音色和语气，有疑点时最多生成 3 版。</p>
-      <div id="result" hidden>
-        <div class="row"><strong>我的配音</strong><a id="save" download="声间-AI配音.wav">下载 WAV</a></div>
-        <div id="versions" role="group" aria-label="选择配音版本" hidden></div>
-        <audio controls id="output"></audio>
-        <p id="adjustment" hidden></p>
-        <button id="refine" class="plain" hidden>基于这版微调</button>
-        <section id="inspection" aria-labelledby="reviewTitle">
-          <div class="row"><strong id="reviewTitle">AI 检查员</strong><span id="verdict" role="status"></span></div>
-          <div id="voiceDetails" hidden>
-            <div class="voicePair">
-              <div><span>原声音色相似度</span><strong id="similarity"></strong></div>
-              <div><span>语气自然度估计</span><strong id="naturalness"></strong></div>
-            </div>
-            <p id="voiceNotes"></p>
-          </div>
-          <div id="moodReport" hidden>
-            <div class="row"><strong>剧情情绪</strong><strong id="match"></strong></div>
-            <p id="moodCompare"></p>
-          </div>
-          <p id="guidance"></p>
-          <ul id="issues"></ul>
-          <details id="comparison">
-            <summary>对照台词和听写</summary>
-            <p><b>配音台词</b><span id="expected"></span></p>
-            <p><b>AI 听写</b><span id="heard"></span></p>
-            <small>忽略标点和空格，同音同调的字按相同读音处理。</small>
-          </details>
-        </section>
-      </div>
-    </section>
-  </div>
-  <footer>录音和生成结果只在本机处理。刷新页面会清空本次内容，请先下载想保留的配音。</footer>
-</main>
-<template id="clip">
-  <article>
-    <div class="row">
-      <strong class="name"></strong>
-      <div class="controls">
-        <button class="mic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>录音</span></button>
-        <button class="upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>导入</button>
-        <input type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.webm,.ogg" hidden>
-        <button hidden class="remove">删除</button>
-      </div>
-    </div>
-    <div class="prompt"></div>
-    <div class="recorded" hidden>
-      <audio controls></audio>
-      <input type="text" maxlength="160" placeholder="填写这段录音的原文">
-    </div>
-  </article>
-</template>
-</body>
-</html>
-
-#versions {flex-wrap:wrap}
-#versions button {flex-basis:28%}
+:root {
+  --ink:#202721;
+  --muted:#606860;
+  --accent:#c9431b;
+  --line:#e5e6de;
+  background:#f7f7f2;
+  color:var(--ink);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,p,ul {margin:0}
+button,input,textarea,select {font:inherit;color:inherit}
+button,a,summary,select {cursor:pointer}
+button {border:0;background:none;padding:0}
+button:disabled {opacity:.52;cursor:default}
+:focus-visible {outline:3px solid #ea865c;outline-offset:2px}
+.shell {width:min(1100px,92%);margin:auto}
+.row,.controls,.brand,.local,.player,.switch,.mark,.modes,.primary,.consent {display:flex;align-items:center;gap:10px}
+.row {justify-content:space-between}
+header {border-bottom:1px solid var(--line)}
+header .row {height:72px}
+.brand {font-size:21px;font-weight:700}
+.mark {gap:3px;color:#f45c2b}
+.mark i {width:3px;height:10px;background:currentColor;border-radius:4px}
+.mark i:nth-child(even) {height:20px}
+.mark i:nth-child(3) {height:29px}
+.local,footer,small,.samples>p,.intro p,#status,#notice,#adjustment,#plan {color:var(--muted);font-size:13px}
+.local i {background:#3d865f;width:7px;height:7px;border-radius:50%}
+.intro,.workspace {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px}
+.intro {align-items:center;margin:38px 0 30px}
+h1 {font-size:clamp(38px,4.9vw,59px);letter-spacing:-.04em;line-height:1.14}
+h1 span,.plain,a,.error,#status.error,#notice.error,#plan.error {color:var(--accent)}
+.intro p {font-size:15px;margin-top:16px}
+.demo {background:#202923;color:#fff;border-radius:25px;padding:24px 28px}
+.switch,.modes {padding:4px;background:#39423d;border-radius:24px;gap:0}
+.switch button,.modes button {padding:5px 12px;font-size:13px;border-radius:20px}
+.switch button[aria-pressed=true],.modes button[aria-pressed=true] {color:var(--ink);background:white;box-shadow:0 1px 4px #24301c18;font-weight:600}
+.player {margin:18px 0}
+#playDemo {background:#ff8058;color:#202923;border-radius:50%;width:44px;height:44px;flex:none}
+#playDemo:before {content:"";display:block;border:solid transparent;border-width:9px 0 9px 14px;border-left-color:currentColor;width:0;margin:auto;transform:translateX(2px)}
+#playDemo.playing:before {border:0;border-inline:5px solid;width:5px;height:17px;transform:none}
+canvas {min-width:0;flex:1;height:58px;cursor:pointer}
+.demo small {color:#dae0d9}
+.panel {background:white;border:1px solid var(--line);border-radius:25px;padding:28px;min-width:0}
+h2 {font-size:21px}
+#count {font-size:13px;color:var(--muted);margin-left:8px}
+.plain,a,.controls button {font-size:13px;font-weight:500;text-decoration:none}
+.plain:hover,a:hover {text-decoration:underline}
+.modes {background:#f1f2ed;margin:18px 0 12px}
+.modes button {flex:1;padding:7px}
+article {border-top:1px solid var(--line);margin-top:19px;padding-top:16px}
+.controls {gap:6px}
+.controls button {display:flex;align-items:center;gap:4px;padding:6px 12px;border-radius:22px;background:#f2f3ee}
+.controls .mic {color:var(--accent);background:#fff0e9}
+.controls .active {background:var(--accent);color:white}
+.controls .remove {background:none;color:var(--muted);padding:5px}
+svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7}
+.prompt,article input[type=text],textarea,select,#plan {width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fafaf7;margin-top:10px;font-size:14px}
+.prompt {color:var(--muted)}
+audio {width:100%;height:38px;display:block;margin-top:12px}
+.editor {position:relative;margin:15px 0 20px}
+textarea {display:block;resize:vertical;line-height:1.65}
+#script {font-size:18px;min-height:130px;padding:15px 15px 35px}
+#length {position:absolute;right:18px;bottom:10px;font-size:12px;color:var(--muted)}
+.scene {font-size:14px;margin-bottom:20px}
+.scene label {font-weight:600}
+#context {min-height:86px;margin-bottom:12px}
+select {margin:0;min-width:0;flex:1;padding:7px}
+#plan:empty {display:none}
+.consent {font-size:13px;margin:20px 0;gap:6px}
+input[type=checkbox] {accent-color:var(--accent);width:17px;height:17px}
+.primary {width:100%;justify-content:center;color:white;background:#d94a1d;border-radius:14px;min-height:54px;font-weight:600}
+.primary .mark {color:white;transform:scale(.7)}
+#status,#notice,#adjustment {margin-top:10px;overflow-wrap:anywhere}
+#status,footer {text-align:center}
+#result {border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#versions {display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+#versions button {flex:1 1 28%;min-width:0;border:1px solid var(--line);border-radius:10px;background:#fafaf7;padding:9px 2px;font-size:13px}
+#versions button[aria-pressed=true] {background:#fff1eb;border-color:#da542b;color:#a83717}
+#versions span {display:block;font-size:12px}
+#inspection {background:#fff7eb;border-radius:16px;margin-top:14px;padding:17px;font-size:13px;overflow-wrap:anywhere}
+#inspection[data-state=clear] {background:#eff7ed}
+#inspection p,details,#issues {margin-top:8px}
+#issues {padding-left:16px}
+#issues button {text-align:left;color:#903c1a}
+.voicePair {display:grid;grid-template-columns:1fr 1fr;margin-top:12px;gap:8px}
+.voicePair strong {display:block;font-size:15px}
+#moodReport {border-block:1px solid #23351a1a;margin-top:10px;padding:10px 0}
+details b {margin-right:8px}
+footer {padding:26px 0}
+@media(max-width:820px) {
+  .intro,.workspace {grid-template-columns:minmax(0,1fr);gap:18px}
+  .intro {margin:25px 0 18px}
+  .panel,.demo {padding:18px;border-radius:18px}
+  header .row {height:58px}
+  .switch button,.controls button {padding:5px 9px}
+  .voicePair strong {font-size:13px}
+  .row {gap:6px}
+  .scene .row {flex-wrap:wrap}
+  .scene select {min-width:120px}
+}

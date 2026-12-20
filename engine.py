@@ -87,14 +87,18 @@ def prepare(data):
     clips = data.get("clips", [])
     if not 1 <= len(clips) <= 3:
         raise ValueError("请先准备 1 到 3 段同一个人的录音。")
+    mode = data.get("referenceMode", "audio" if all("text" not in c for c in clips) else "transcript")
+    if mode not in ("audio", "transcript"):
+        raise ValueError("参考录音模式无效。")
     audio, words = [], []
     for clip in clips:
-        transcript = clip["text"].strip()
-        if not re.search(r"[\w]", transcript) or len(transcript) > 160:
-            raise ValueError("请核对每段录音对应的原文。")
+        if mode == "transcript":
+            transcript = clip["text"].strip()
+            if not re.search(r"[\w]", transcript) or len(transcript) > 160:
+                raise ValueError("请核对每段录音对应的原文。")
+            words.append(transcript if transcript[-1] in "。！？.!?" else transcript + "。")
         samples = decode(base64.b64decode(clip["audio"], validate=True))
         audio.append(samples)
-        words.append(transcript if transcript[-1] in "。！？.!?" else transcript + "。")
     ref = np.concatenate(audio)
     if len(ref) < RATE * 2.5:
         raise ValueError("有效人声不足 2.5 秒，请再加一段。")
@@ -124,7 +128,7 @@ class Synthesizer:
         try:
             results = model.generate(
                 text=text, lang_code="chinese", ref_audio=mx.array(ref),
-                ref_text=transcript, top_k=40,
+                ref_text=transcript or None, top_k=40,
                 **{"temperature": .7, **plan.get("options", {})},
                 max_tokens=min(900, max(100, len(text) * 7 + 50)),
             )
