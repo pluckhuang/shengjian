@@ -11,6 +11,7 @@ from tempfile import TemporaryFile
 import numpy as np
 
 from scene import Actor, validate_style
+import voice_library
 
 ROOT = Path(__file__).resolve().parent
 RATE = 24000
@@ -84,6 +85,18 @@ def prepare(data):
     text = data.get("text", "").strip()
     if not re.search(r"[\w]", text) or len(text) > 120:
         raise ValueError("请输入 1 到 120 字的配音台词。")
+    if "voiceId" in data:
+        if "clips" in data:
+            raise ValueError("请选择声音库或参考录音中的一种。")
+        ref, transcript = voice_library.load(data["voiceId"])
+    else:
+        ref, transcript = prepare_reference(data)
+    return ref, transcript, " ".join(text.split())
+
+
+def prepare_reference(data):
+    if data.get("consent") is not True:
+        raise ValueError("请确认你有权保存并使用这些录音。")
     clips = data.get("clips", [])
     if not 1 <= len(clips) <= 3:
         raise ValueError("请先准备 1 到 3 段同一个人的录音。")
@@ -104,7 +117,7 @@ def prepare(data):
         raise ValueError("有效人声不足 2.5 秒，请再加一段。")
     if len(ref) > RATE * 26:
         raise ValueError("有效人声合计超过 26 秒，请选短一些的片段。")
-    return ref, "".join(words), " ".join(text.split())
+    return ref, "".join(words)
 
 
 class Synthesizer:
@@ -186,7 +199,7 @@ def inspect_output(data):
     raw = read_take(data["audio"])
     reference = b""
     original = ""
-    if "clips" in data:
+    if "clips" in data or "voiceId" in data:
         samples, original, _ = prepare(data)
         reference = wav_bytes(samples)
     header = {"script": text, "original": original, "reference_bytes": len(reference)}

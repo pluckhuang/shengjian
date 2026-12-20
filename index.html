@@ -25,6 +25,15 @@
   </section>
   <div class="workspace">
     <section class="panel samples">
+      <div class="row"><h2><label for="voiceSelect">声音库</label></h2><button id="refreshVoices" class="plain">刷新列表</button></div>
+      <select id="voiceSelect"><option value="">使用新录音</option></select>
+      <div id="savedVoice" hidden>
+        <p id="voiceMeta"></p>
+        <audio controls id="previewVoice" aria-label="试听参考录音"></audio>
+        <div class="row"><button id="renameVoice" class="plain">重命名</button><button id="deleteVoice" class="plain">删除声音</button></div>
+        <button id="newVoice" class="modes">使用新录音</button>
+      </div>
+      <div id="newReference">
       <div class="row"><h2>参考录音 <span id="count">0 / 3</span></h2><button id="useDemo" class="plain">用示例试配</button><button hidden id="clear" class="plain" disabled>清空录音</button></div>
       <div class="modes" role="group" aria-label="克隆方式">
         <button id="audioOnly" aria-pressed="true">直接用录音</button>
@@ -33,6 +42,16 @@
       <p id="modeHint">导入同一个人的 1 至 3 段清晰录音，无需提供原文。建议每段 4 至 8 秒。</p>
       <div id="clips"></div>
       <p id="notice" role="status"></p>
+      <label class="consent" id="rights"><input type="checkbox" id="consent">我使用本人的声音，或已获得说话人授权。</label>
+      <div id="storeVoice">
+        <div class="row">
+          <input id="voiceName" type="text" placeholder="声音名称，如「故事旁白」" aria-label="声音名称" maxlength="40">
+          <button id="saveVoice">保存到声音库</button>
+        </div>
+        <small>仅保存到本机，包含参考录音和所选模式的原文。</small>
+      </div>
+      </div>
+      <p id="libraryStatus" role="status"></p>
     </section>
     <section class="panel compose">
       <div class="row"><h2>配音台词</h2><button id="example" class="plain">换一句</button></div>
@@ -51,7 +70,7 @@
         </div>
         <p id="plan" role="status"></p>
       </section>
-      <label class="consent" id="rights"><input type="checkbox" id="consent">我使用本人的声音，或已获得说话人授权。</label>
+
       <button class="primary" id="create"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="action">生成配音</span></button>
       <p id="status" role="status">AI 会检查台词、音色和语气，有疑点时先试最多 3 版，再按需自动微调最多 4 次。</p>
       <div id="result" hidden>
@@ -85,7 +104,7 @@
       </div>
     </section>
   </div>
-  <footer>录音和生成结果只在本机处理。刷新页面会清空本次内容，请先下载想保留的配音。</footer>
+  <footer>录音和生成结果只在本机处理。已保存的声音可反复使用。刷新前请下载想保留的配音。</footer>
 </main>
 <template id="clip">
   <article>

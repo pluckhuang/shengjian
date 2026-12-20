@@ -13,6 +13,9 @@ const examples = [
 ];
 const clips = [];
 let audioOnly = true;
+let library = [];
+let previewUrl;
+let libraryBusy = false;
 let locked = false;
 let currentRecording;
 const maxTakes = 3;
@@ -110,7 +113,13 @@ function selected() { return clips.filter(c => c.blob); }
 function update() {
   const used = selected();
   const sampleOnly = used.length > 0 && used.every(c => c.demo);
-  $('rights').hidden = sampleOnly;
+  const saved = Boolean($('voiceSelect').value);
+  $('rights').hidden = saved || sampleOnly;
+  $('newReference').hidden = saved;
+  $('savedVoice').hidden = !saved;
+  for (const element of document.querySelectorAll('#voiceSelect, #refreshVoices, #savedVoice button, #storeVoice input, #storeVoice button')) {
+    element.disabled = locked || libraryBusy;
+  }
   $('count').textContent = used.length + ' / 3';
   $('clear').hidden = !used.length;
   $('useDemo').hidden = !!used.length;
@@ -145,6 +154,10 @@ function invalidate() {
   $('result').hidden = true;
   $('action').textContent = '生成配音';
   update();
+  if ($('voiceSelect').value) {
+    message('status','已选择库中声音。输入新台词即可配音。');
+    return;
+  }
   message('status', !selected().length ? 'AI 会检查台词、音色和语气，有疑点时先试最多 3 版，再按需自动微调最多 4 次。' :
     $('rights').hidden ? '已载入示例。发现疑点会自动重试，先试最多 3 版，再按需自动微调最多 4 次。' : audioOnly ? '录音已就绪。确认授权后即可生成配音。' : '请核对录音原文，确保文字和声音一致。');
 }
@@ -153,7 +166,90 @@ async function post(endpoint, body) {
   if (!response.ok) throw new Error((await response.json()).message);
   return response;
 }
-function setClip(c, blob=null, text='', demo=false) {
+async function referenceData() {
+  const voiceId = $('voiceSelect').value;
+  if (voiceId) return {voiceId, consent:true};
+  const used = selected();
+  if (!used.length) throw new Error('请先录音、导入文件或选择库中声音。');
+  if (used.some(c => c.demo) && !used.every(c => c.demo)) throw new Error('请删掉剩余的示例，保留同一个人的录音。');
+  if (!audioOnly && used.some(c => !c.text.value.trim())) throw new Error('请补全录音对应的原文。');
+  if (!$('rights').hidden && !$('consent').checked) throw new Error('请先确认你有权使用这些录音。');
+  const recordings = await Promise.all(used.map(async c => ({
+    ...(audioOnly ? {} : {text:c.text.value.trim()}), audio:await encode(c.blob)
+  })));
+  return {clips:recordings, consent:true, referenceMode:audioOnly ? 'audio' : 'transcript'};
+}
+
+async function displayVoice(id, changed) {
+  $('voiceSelect').value = id;
+  if (changed) {
+    pauseAudio();
+    invalidate();
+  }
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  $('previewVoice').removeAttribute('src');
+  const voice = library.find(item => item.id === id);
+  update();
+  if (!voice) return;
+  $('voiceMeta').textContent = voice.count + ' 段录音 · ' + (voice.frames/24000).toFixed(1) +
+    ' 秒 · ' + (voice.withText ? '录音加原文' : '直接用录音');
+  const response = await post('voices', JSON.stringify({action:'preview',id}));
+  previewUrl = URL.createObjectURL(await response.blob());
+  $('previewVoice').src = previewUrl;
+}
+
+async function manageVoices(action, name) {
+  if (locked || libraryBusy) return;
+  const id = $('voiceSelect').value;
+  libraryBusy = true;
+  message('libraryStatus','');
+  if (action !== 'list') lock(true);
+  else update();
+  try {
+    if (action === 'select') return await displayVoice(id,true);
+    if (action === 'new') return await displayVoice('',true);
+    const data = {action, id, name};
+    if (action === 'save') {
+      if (!name) throw new Error('请先填写声音名称。');
+      Object.assign(data,await referenceData());
+    }
+    const response = await post('voices',JSON.stringify(data));
+    const result = await response.json();
+    library = result.voices;
+    const selectedId = library.some(item => item.id === result.id) ? result.id : '';
+    $('voiceSelect').replaceChildren(new Option('使用新录音',''),...library.map(item=>new Option(item.name,item.id)));
+    if (action === 'save') {
+      $('voiceName').value = '';
+      for (const c of clips) setClip(c, null, '', false, true);
+      for (const take of takes) take.request = {text:take.script, voiceId:selectedId, consent:true, emotion:take.request.emotion};
+      if (!takes.length) message('status','声音已就绪，输入新台词即可配音。');
+    }
+    await displayVoice(selectedId,action === 'delete' || (action === 'list' && id !== selectedId));
+    const messages = {save:'声音已保存。下次可直接在声音库选择。',rename:'声音已重命名。',delete:'已从声音库删除。'};
+    message('libraryStatus',messages[action] || '');
+  } catch (error) {
+    message('libraryStatus',error.message,true);
+  } finally {
+    libraryBusy = false;
+    if (action !== 'list') lock(false);
+    else update();
+  }
+}
+$('voiceSelect').onchange = () => manageVoices('select');
+$('newVoice').onclick = () => manageVoices('new');
+$('refreshVoices').onclick = () => manageVoices('list');
+$('saveVoice').onclick = () => manageVoices('save',$('voiceName').value.trim());
+$('renameVoice').onclick = () => {
+  const name = prompt('新的声音名称', $('voiceSelect').selectedOptions[0].text);
+  if (name !== null) manageVoices('rename',name.trim());
+};
+$('deleteVoice').onclick = () => {
+  const name = $('voiceSelect').selectedOptions[0].text;
+  if (confirm('从本机声音库永久删除「' + name + '」和它的参考录音？此操作无法撤销。')) manageVoices('delete');
+};
+
+function setClip(c, blob=null, text='', demo=false, preserveResult=false) {
   c.player.pause();
   if (c.url) URL.revokeObjectURL(c.url);
   c.blob = blob;
@@ -169,7 +265,7 @@ function setClip(c, blob=null, text='', demo=false) {
   c.name.textContent = (demo ? '示例 ' : '录音 ') + (c.index+1);
   $('consent').checked = false;
   message('notice','');
-  invalidate();
+  if (!preserveResult) invalidate();
 }
 async function switchMode(direct) {
   if (locked || direct === audioOnly) return;
@@ -756,27 +852,24 @@ function finishTakes(error, stopReason) {
 }
 
 $('create').onclick = async () => {
-  const used = selected();
-  if (!used.length) return message('status','请先录音、导入文件或点击「用示例试配」。',true);
-  if (used.some(c => c.demo) && !used.every(c => c.demo)) return message('status','请删掉剩余的示例，保留同一个人的录音。',true);
-  if (!audioOnly && used.some(c => !c.text.value.trim())) return message('status','请补全录音对应的原文。',true);
   if (!$('script').value.trim()) return message('status','请先输入配音台词。',true);
-  const consent = $('rights').hidden || $('consent').checked;
-  if (!consent) return message('status','请先确认你有权使用这些录音。',true);
+  let reference;
+  lock(true);
+  try { reference = await referenceData(); }
+  catch (error) {
+    lock(false);
+    return message('status',error.message,true);
+  }
   pauseAudio();
   invalidate();
-  lock(true);
   const script = $('script').value;
   message('status','AI 会核对台词、音色和语气，先试最多 3 版，再按需自动微调最多 4 次。');
   const start = performance.now();
   let error = '';
   let stopReason;
   try {
-    const clips = await Promise.all(used.map(async c => ({
-      ...(audioOnly ? {} : {text:c.text.value.trim()}), audio:await encode(c.blob)
-    })));
     const emotion = await readScene();
-    const request = {text:script, clips, consent, referenceMode:audioOnly ? 'audio' : 'transcript'};
+    const request = {text:script, ...reference};
     if (emotion) request.emotion = emotion;
     stopReason = await generateTakes(request);
   } catch(err) {
@@ -789,3 +882,4 @@ $('create').onclick = async () => {
   }
 };
 update();
+manageVoices('list');

@@ -9,6 +9,8 @@ import sys
 
 from urllib.parse import quote
 from feedback import retry_plan
+import voice_library
+from engine import prepare_reference, wav_bytes
 from scene import Director, validate_style
 from engine import decode, Synthesizer, inspect_output, prepare, refine_take, transcribe
 
@@ -55,17 +57,47 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         self.reply(path.read_bytes(), mime)
 
+    def voices(self, data):
+        action = data["action"]
+        key = data.get("id")
+        if action == "preview":
+            samples, _ = voice_library.load(key)
+            return self.reply(wav_bytes(samples), "audio/wav")
+        if action == "save":
+            samples, transcript = prepare_reference(data)
+            key = voice_library.save(data["name"], samples, transcript, len(data["clips"]))
+        elif action == "rename":
+            voice_library.rename(key, data["name"])
+        elif action == "delete":
+            voice_library.delete(key)
+            key = None
+        elif action != "list":
+            raise ValueError("未知的声音库操作。")
+        result = {"id":key, "voices":voice_library.entries()}
+        self.reply(json.dumps(result).encode(), "application/json")
+
     def do_POST(self):
         if (self.headers.get("Host") != ADDRESS or self.headers.get("Origin") != URL
                 or self.headers.get("X-Shengjian") != "1"):
             return self.send_error(403)
-        if self.path not in ("/synthesize", "/transcribe", "/validate", "/inspect", "/direct"):
+        if self.path not in ("/voices", "/synthesize", "/transcribe", "/validate", "/inspect", "/direct"):
             return self.send_error(404)
         length = self.headers.get("Content-Length", "")
         # The review request includes the reference clips and the full generated WAV.
         limit = 40_000_000 if self.path in ("/inspect", "/synthesize") else 35_000_000
         if not length.isdigit() or not 0 < int(length) <= limit:
             return self.message("文件太大，请每段控制在 8 MB 内。", 413)
+        if self.path == "/voices":
+            self.connection.settimeout(60)
+            try:
+                self.voices(json.loads(self.rfile.read(int(length))))
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                self.message(str(exc) if isinstance(exc, ValueError) and str(exc)[:1] > "z" else "请核对声音名称和录音。")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception:
+                self.message("无法读写本机声音库，请检查磁盘空间和目录权限。", 500)
+            return
         if not busy.acquire(blocking=False):
             return self.message("正在处理另一段录音，请稍后重试。", 409)
         try:

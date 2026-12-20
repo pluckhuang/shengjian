@@ -22,3 +22,5 @@ demo/*
 !demo/第三版微调.wav
 !demo/自动调整音色.wav
 !demo/剧情-喜悦-3.wav
+
+.local/

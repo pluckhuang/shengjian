@@ -100,3 +100,12 @@ footer {padding:26px 0}
   .scene .row {flex-wrap:wrap}
   .scene select {min-width:120px}
 }
+#voiceSelect {margin:12px 0 18px;padding:11px;font-size:15px}
+#newReference {padding-top:18px;border-top:1px solid var(--line)}
+#storeVoice {margin-top:16px}
+#voiceName {min-width:0;flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+#saveVoice {background:#25352c;color:white;border-radius:10px;font-size:14px;padding:11px 14px}
+#storeVoice small,#libraryStatus,#voiceMeta {display:block;margin:8px 0;font-size:13px}
+#libraryStatus:empty {display:none}
+#savedVoice .row {margin:14px 0 24px}
+#newVoice {width:100%;padding:10px;justify-content:center}
