@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 import threading
 import traceback
+import subprocess
+from tempfile import TemporaryFile
 import webbrowser
 import sys
 
 from urllib.parse import quote
 from feedback import retry_plan
 import voice_library
-from engine import prepare_reference, wav_bytes
+from engine import WHISPER_PY, prepare_reference, wav_bytes
 from scene import Director, validate_style
 from engine import decode, Synthesizer, inspect_output, prepare, refine_take, transcribe
 
@@ -76,16 +78,38 @@ class Handler(BaseHTTPRequestHandler):
         result = {"id":key, "voices":voice_library.entries()}
         self.reply(json.dumps(result).encode(), "application/json")
 
+    def long_audio(self, length):
+        if self.headers.get("X-Voice-Consent") != "1":
+            return self.message("请先确认你有权使用这段录音。", 403)
+        with TemporaryFile() as upload:
+            while length:
+                chunk = self.rfile.read(min(length, 1024 * 1024))
+                if not chunk:
+                    raise ValueError("文件未上传完整，请重新导入。")
+                upload.write(chunk)
+                length -= len(chunk)
+            upload.seek(0)
+            result = subprocess.run([str(WHISPER_PY), str(BASE / "long_audio.py")],
+                                    stdin=upload, stdout=subprocess.PIPE, check=True, timeout=300)
+        data = json.loads(result.stdout)
+        if "error" in data:
+            return self.message(data["error"])
+        self.reply(result.stdout, "application/json")
+
     def do_POST(self):
         if (self.headers.get("Host") != ADDRESS or self.headers.get("Origin") != URL
                 or self.headers.get("X-Shengjian") != "1"):
             return self.send_error(403)
-        if self.path not in ("/voices", "/synthesize", "/transcribe", "/validate", "/inspect", "/direct"):
+        if self.path not in ("/long-audio", "/voices", "/synthesize", "/transcribe", "/validate", "/inspect", "/direct"):
             return self.send_error(404)
         length = self.headers.get("Content-Length", "")
         # The review request includes the reference clips and the full generated WAV.
         limit = 40_000_000 if self.path in ("/inspect", "/synthesize") else 35_000_000
+        if self.path == "/long-audio":
+            limit = 256_000_000
         if not length.isdigit() or not 0 < int(length) <= limit:
+            if self.path == "/long-audio":
+                return self.message("请导入不超过 256 MB 的录音。", 413)
             return self.message("文件太大，请每段控制在 8 MB 内。", 413)
         if self.path == "/voices":
             self.connection.settimeout(60)
@@ -102,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.message("正在处理另一段录音，请稍后重试。", 409)
         try:
             self.connection.settimeout(60)
+            if self.path == "/long-audio":
+                return self.long_audio(int(length))
             body = self.rfile.read(int(length))
             if self.path == "/validate":
                 decode(body)
@@ -133,7 +159,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception:
             traceback.print_exc()
-            if self.path == "/direct":
+            if self.path == "/long-audio":
+                self.message("长录音分析中断，请检查文件或换一段录音。", 500)
+            elif self.path == "/direct":
                 self.message("剧情分析不可用。你可以手动选择角色情绪。", 500)
             else:
                 self.message("配音失败，请缩短录音或台词，再试一次。", 500)

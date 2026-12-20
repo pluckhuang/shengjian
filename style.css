@@ -109,3 +109,15 @@ footer {padding:26px 0}
 #libraryStatus:empty {display:none}
 #savedVoice .row {margin:14px 0 24px}
 #newVoice {width:100%;padding:10px;justify-content:center}
+.tabs {display:flex;gap:25px;margin-bottom:20px;border-bottom:1px solid #dddfd6}
+.tabs button {font-size:16px;padding:8px 2px 12px;color:var(--muted);border-bottom:3px solid transparent}
+.tabs button[aria-selected=true] {color:var(--accent);border-color:var(--accent);font-weight:650}
+#longPanel h2 {margin-bottom:10px}
+#pickLong {display:grid;gap:8px;width:100%;padding:32px 12px;background:#f8f9f4;border:1px dashed #9da99e;border-radius:16px;margin-top:22px;overflow-wrap:anywhere}
+#pickLong strong {color:var(--accent);font-size:17px}
+#pickLong span,#fragments strong {font-size:13px;color:var(--muted)}
+#longStore {margin:22px 0 8px}
+#longVoiceName {min-width:0;flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+#saveLong {background:#25352c;color:white;border-radius:10px;font-size:14px;padding:11px 14px}
+#longStore small {display:block;margin-top:8px}
+#longStatus.error,#longSaved.error {color:var(--accent)}

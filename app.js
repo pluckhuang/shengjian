@@ -13,6 +13,9 @@ const examples = [
 ];
 const clips = [];
 let audioOnly = true;
+let longMode = false;
+let longFile = null;
+let fragments = [];
 let library = [];
 let previewUrl;
 let libraryBusy = false;
@@ -111,6 +114,12 @@ function message(id, text, error=false) {
 }
 function selected() { return clips.filter(c => c.blob); }
 function update() {
+  $('shortPanel').hidden = longMode;
+  $('longPanel').hidden = !longMode;
+  $('shortTab').setAttribute('aria-selected', String(!longMode));
+  $('longTab').setAttribute('aria-selected', String(longMode));
+  for (const el of document.querySelectorAll('.tabs button, #longPanel button, #longPanel input')) el.disabled = locked;
+  if (!locked && longMode && !fragments.length) $('action').textContent = '自动选段并克隆';
   const used = selected();
   const sampleOnly = used.length > 0 && used.every(c => c.demo);
   const saved = Boolean($('voiceSelect').value);
@@ -154,6 +163,10 @@ function invalidate() {
   $('result').hidden = true;
   $('action').textContent = '生成配音';
   update();
+  if (longMode) {
+    message('status',fragments.length ? '将使用已选片段生成配音。' : '自动提取人声、生成配音并检查成品。');
+    return;
+  }
   if ($('voiceSelect').value) {
     message('status','已选择库中声音。输入新台词即可配音。');
     return;
@@ -167,6 +180,12 @@ async function post(endpoint, body) {
   return response;
 }
 async function referenceData() {
+  if (longMode) {
+    if (!longFile) throw new Error('请先选择长录音。');
+    if (!$('longConsent').checked) throw new Error('请先确认你有权使用这段长录音。');
+    if (!fragments.length) await extractLong();
+    return {consent:true, referenceMode:'audio', clips:fragments.map(item => ({audio:item.audio}))};
+  }
   const voiceId = $('voiceSelect').value;
   if (voiceId) return {voiceId, consent:true};
   const used = selected();
@@ -313,7 +332,11 @@ async function accept(c, files) {
       message('notice','有录音未能转写，请填写原文或切回直接用录音。',true);
     }
   } catch (err) {
-    message('notice',err.message,true);
+    if (files.length === 1 && (files[0].size > 8000000 || err.message.includes('超过了 12 秒'))) {
+      selectLongFile(files[0]);
+    } else {
+      message('notice',err.message,true);
+    }
   } finally { lock(false); }
 }
 async function record(c) {
@@ -798,7 +821,9 @@ async function generateTakes(request) {
 $('refine').onclick = async () => {
   const base = activeTake;
   if (locked || !canRefine(base)) return;
-  if (!$('rights').hidden && !$('consent').checked) return message('status','请先确认录音授权。',true);
+  if (longMode ? !$('longConsent').checked : (!$('rights').hidden && !$('consent').checked)) {
+    return message('status','请先确认录音授权。',true);
+  }
   pauseAudio();
   lock(true);
   $('action').textContent = '正在微调第 ' + base.number + ' 版…';
@@ -855,12 +880,12 @@ $('create').onclick = async () => {
   if (!$('script').value.trim()) return message('status','请先输入配音台词。',true);
   let reference;
   lock(true);
+  pauseAudio();
   try { reference = await referenceData(); }
   catch (error) {
     lock(false);
     return message('status',error.message,true);
   }
-  pauseAudio();
   invalidate();
   const script = $('script').value;
   message('status','AI 会核对台词、音色和语气，先试最多 3 版，再按需自动微调最多 4 次。');
@@ -883,3 +908,96 @@ $('create').onclick = async () => {
 };
 update();
 manageVoices('list');
+
+function switchTab(isLong) {
+  if (longMode === isLong) return;
+  pauseAudio();
+  longMode = isLong;
+  history.replaceState(null, '', isLong ? '#long' : location.pathname);
+  invalidate();
+}
+$('shortTab').onclick = () => switchTab(false);
+$('longTab').onclick = () => switchTab(true);
+for (const tab of [$('shortTab'),$('longTab')]) {
+  tab.onkeydown = event => {
+    if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    switchTab(!longMode);
+    $(longMode ? 'longTab' : 'shortTab').focus();
+  };
+}
+function selectLongFile(file) {
+  if (!file) return;
+  switchTab(true);
+  pauseAudio();
+  for (const item of fragments) URL.revokeObjectURL(item.url);
+  fragments = [];
+  $('fragments').replaceChildren();
+  $('longStore').hidden = true;
+  $('longConsent').checked = false;
+  $('longVoiceName').value = '';
+  $('longSaved').textContent = '';
+  longFile = file.size <= 256000000 ? file : null;
+  $('longName').textContent = longFile ? (file.name || '麦克风录音') + ' · 更换' : '选择长录音';
+  message('longStatus',longFile ? '确认授权后，点击「自动选段并克隆」。原文件只在本机临时处理。' :
+    '录音超过 256 MB，请换一个较小的文件。',!longFile);
+  invalidate();
+}
+$('pickLong').onclick = () => $('longFile').click();
+$('longFile').onchange = () => {
+  selectLongFile($('longFile').files[0]);
+  $('longFile').value = '';
+};
+function formatTime(seconds) {
+  const ticks = Math.round(seconds*10);
+  return Math.floor(ticks/600) + ':' + String(Math.floor(ticks/10)%60).padStart(2,'0') + '.' + ticks%10;
+}
+async function extractLong() {
+  $('action').textContent = '正在分析长录音…';
+  message('longStatus','正在检测人声、过滤静音和杂音、比对音色。长文件可能需要几分钟。');
+  try {
+    const response = await fetch('/long-audio',{method:'POST',body:longFile,
+      headers:{'X-Shengjian':'1','X-Voice-Consent':'1'}});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    const rows = document.createDocumentFragment();
+    fragments = data.clips.map((item,index) => {
+      const bytes = Uint8Array.from(atob(item.audio), ch=>ch.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], {type:'audio/wav'}));
+      const row = document.createElement('article');
+      const label = document.createElement('strong');
+      label.textContent = '片段 ' + (index+1) + '　' + formatTime(item.start) + ' – ' + formatTime(item.end);
+      const player = document.createElement('audio');
+      player.controls = true;
+      player.src = url;
+      player.setAttribute('aria-label','试听片段 ' + (index+1));
+      row.append(label, player);
+      rows.append(row);
+      return {...item,url};
+    });
+    $('fragments').replaceChildren(rows);
+    $('longStore').hidden = false;
+    const total = fragments.reduce((sum,item)=>sum+item.end-item.start,0);
+    message('longStatus','原录音 ' + formatTime(data.duration) + '，选出 ' + fragments.length + ' 段，共 ' + total.toFixed(1) + ' 秒。');
+  } catch (error) {
+    message('longStatus',error.message,true);
+    throw error;
+  }
+}
+$('saveLong').onclick = async () => {
+  const name = $('longVoiceName').value.trim();
+  if (!name) return message('longSaved','请先填写声音名称。',true);
+  lock(true);
+  try {
+    const reference = await referenceData();
+    await post('voices', JSON.stringify({action:'save',name,...reference}));
+    message('longSaved','已保存「' + name + '」，可在「短录音与声音库」中选择。');
+    $('longVoiceName').value = '';
+  } catch (error) {
+    message('longSaved',error.message,true);
+    return;
+  } finally { lock(false); }
+  await manageVoices('list');
+};
+
+if (location.hash === '#long') switchTab(true);

@@ -23,8 +23,12 @@
       <small id="caption">示例使用 Mac 系统朗读</small>
     </div>
   </section>
+  <div class="tabs" role="tablist" aria-label="配音方式">
+    <button id="shortTab" role="tab" aria-selected="true" aria-controls="shortPanel">短录音与声音库</button>
+    <button id="longTab" role="tab" aria-selected="false" aria-controls="longPanel">长录音克隆</button>
+  </div>
   <div class="workspace">
-    <section class="panel samples">
+    <section class="panel samples" id="shortPanel" role="tabpanel" aria-labelledby="shortTab">
       <div class="row"><h2><label for="voiceSelect">声音库</label></h2><button id="refreshVoices" class="plain">刷新列表</button></div>
       <select id="voiceSelect"><option value="">使用新录音</option></select>
       <div id="savedVoice" hidden>
@@ -52,6 +56,23 @@
       </div>
       </div>
       <p id="libraryStatus" role="status"></p>
+    </section>
+    <section id="longPanel" class="panel samples" role="tabpanel" aria-labelledby="longTab" hidden>
+      <h2>从长录音提取声音</h2>
+      <p>选择以一人说话为主的文件。AI 会跳过静音和嘈杂片段，最多选取 3 段相近的声音。</p>
+      <button id="pickLong" type="button">
+        <strong id="longName">选择长录音</strong>
+        <span>WAV、MP3、M4A · 最长 30 分钟 · 最大 256 MB</span>
+      </button>
+      <input id="longFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.webm,.ogg" hidden>
+      <label class="consent"><input type="checkbox" id="longConsent">我使用本人的声音，或已获得说话人授权。</label>
+      <p id="longStatus" role="status">使用默认台词或输入新台词，点「自动选段并克隆」即可生成试听配音。</p>
+      <div id="fragments"></div>
+      <div id="longStore" hidden>
+        <div class="row"><input id="longVoiceName" maxlength="40" aria-label="长录音声音名称" placeholder="输入声音名称"><button id="saveLong">保存到声音库</button></div>
+        <small>请试听并确认是同一人。仅保存选出的片段。</small>
+      </div>
+      <p id="longSaved" role="status"></p>
     </section>
     <section class="panel compose">
       <div class="row"><h2>配音台词</h2><button id="example" class="plain">换一句</button></div>
