@@ -26,6 +26,7 @@ const maxExtra = 4;
 const maxStalled = 3;
 const takes = [];
 let activeTake = null;
+let narration = null;
 let recommended = null;
 let exampleIndex = 0;
 let plannedMood = null;
@@ -132,7 +133,13 @@ function update() {
   $('count').textContent = used.length + ' / 3';
   $('clear').hidden = !used.length;
   $('useDemo').hidden = !!used.length;
-  $('length').textContent = $('script').value.length + ' / 120';
+  const length = Array.from($('script').value).length;
+  $('length').textContent = length + ' / ' + scriptLimit;
+  $('length').classList.toggle('error',length > scriptLimit);
+  $('script').classList.toggle('longText',length > 120);
+  message('scriptInfo', length > scriptLimit ? '超过上限 ' + (length-scriptLimit) + ' 字，请缩短台词。' :
+    length > 120 ? '将分 ' + splitScript($('script').value).length + ' 段检查并合成一份 WAV。整篇共用一种情绪。' :
+    '最多 3000 字。长台词将按句分段配音，合并为一份 WAV。',length > scriptLimit);
   $('audioOnly').disabled = locked;
   $('withText').disabled = locked;
   for (const c of clips) {
@@ -150,11 +157,19 @@ function lock(flag) {
   locked = flag;
   update();
 }
-function invalidate() {
+function releaseTakes() {
   for (const take of takes) URL.revokeObjectURL(take.url);
   takes.length = 0;
   activeTake = null;
   recommended = null;
+}
+function invalidate() {
+  releaseTakes();
+  if (narration?.url) URL.revokeObjectURL(narration.url);
+  narration = null;
+  $('chapters').replaceChildren();
+  $('chapters').hidden = true;
+  $('narrationControls').hidden = true;
   $('versions').replaceChildren();
   $('versions').hidden = true;
   $('output').pause();
@@ -762,10 +777,10 @@ async function produceTake(request, feedback, base, variant) {
   const take = {number, script:request.text, request, adjustment, audio, base,
     url:URL.createObjectURL(audio), report:null};
   takes.push(take);
-  selectTake(activeTake || take);
-  if (number === 1) $('result').scrollIntoView({block:'nearest',behavior:'smooth'});
+  if (!narration) selectTake(activeTake || take);
+  if (!narration && number === 1) $('result').scrollIntoView({block:'nearest',behavior:'smooth'});
   $('action').textContent = '正在复核第 ' + number + ' 版…';
-  message('status','正在检查第 ' + number + ' 版。你可以先试听或下载。');
+  message('status','正在检查第 ' + number + ' 版。' + (narration ? '' : '你可以先试听或下载。'));
   take.report = await reviewAudio(audio, request);
   if (request.emotion && !take.report.emotion) {
     take.report.emotion = {target:request.emotion,state:'unavailable'};
@@ -781,7 +796,7 @@ async function produceTake(request, feedback, base, variant) {
       take.rejected = '未达标项没有改善';
     }
   }
-  selectTake(activeTake);
+  if (!narration) selectTake(activeTake);
   return take;
 }
 
@@ -877,7 +892,10 @@ function finishTakes(error, stopReason) {
 }
 
 $('create').onclick = async () => {
-  if (!$('script').value.trim()) return message('status','请先输入配音台词。',true);
+  if (!/[\p{L}\p{N}]/u.test($('script').value)) return message('status','请先输入配音台词。',true);
+  let parts;
+  try { parts = splitScript($('script').value); }
+  catch (error) { return message('status',error.message,true); }
   let reference;
   lock(true);
   pauseAudio();
@@ -887,23 +905,29 @@ $('create').onclick = async () => {
     return message('status',error.message,true);
   }
   invalidate();
-  const script = $('script').value;
   message('status','AI 会核对台词、音色和语气，先试最多 3 版，再按需自动微调最多 4 次。');
   const start = performance.now();
   let error = '';
   let stopReason;
   try {
     const emotion = await readScene();
-    const request = {text:script, ...reference};
+    const request = {text:parts[0], ...reference};
     if (emotion) request.emotion = emotion;
+    if (parts.length > 1) {
+      narration = {request,parts,completed:[],url:null};
+      await runNarration();
+      return;
+    }
     stopReason = await generateTakes(request);
   } catch(err) {
     error = err.message;
   } finally {
     lock(false);
-    $('action').textContent = takes.length ? '重新生成配音' : '生成配音';
-    finishTakes(error, stopReason);
-    if (takes.length) $('status').textContent += '用时 ' + ((performance.now()-start)/1000).toFixed(1) + ' 秒。';
+    if (!narration) {
+      $('action').textContent = takes.length ? '重新生成配音' : '生成配音';
+      finishTakes(error, stopReason);
+      if (takes.length) $('status').textContent += '用时 ' + ((performance.now()-start)/1000).toFixed(1) + ' 秒。';
+    }
   }
 };
 update();
@@ -1001,3 +1025,107 @@ $('saveLong').onclick = async () => {
 };
 
 if (location.hash === '#long') switchTab(true);
+
+function showChapter(part) {
+  const issues = part.report.issues.map(issue => ({
+    ...issue, start:part.offset + Math.max(0, issue.start - part.trim)
+  }));
+  showReview({...part.report,issues}, part.text);
+  for (const button of $('chapters').children) {
+    button.setAttribute('aria-pressed', String(button === part.button));
+  }
+}
+
+function renderNarration() {
+  const {completed,parts} = narration;
+  if (!completed.length) return;
+  const complete = completed.length === parts.length;
+  const combined = joinSegments(completed);
+  if (narration.url) URL.revokeObjectURL(narration.url);
+  narration.url = URL.createObjectURL(combined);
+  $('output').src = narration.url;
+  $('save').href = narration.url;
+  $('save').download = complete ? '声间-完整配音.wav' : '声间-前' + completed.length + '段.wav';
+  $('result').hidden = false;
+  $('adjustment').hidden = true;
+  $('refine').hidden = true;
+  $('chapters').hidden = false;
+  $('chapters').replaceChildren();
+  for (const [i,part] of completed.entries()) {
+    const button = document.createElement('button');
+    part.button = button;
+    button.textContent = '第 ' + (i+1) + ' 段 · ' + formatTime(part.offset) + ' · ' + part.label +
+      '　' + part.text.slice(0,18) + (part.text.length>18 ? '…' : '');
+    button.title = part.text;
+    button.onclick = () => {
+      showChapter(part);
+      $('output').currentTime = part.offset;
+      $('output').play().catch(()=>message('status','请点击播放器试听。'));
+    };
+    $('chapters').append(button);
+  }
+  showChapter(completed.find(part=>part.label!=='未见异常') || completed[0]);
+}
+
+async function runNarration() {
+  const job = narration;
+  job.pause = false;
+  job.running = true;
+  $('narrationControls').hidden = false;
+  $('pauseScript').textContent = '本段完成后暂停';
+  $('pauseScript').disabled = false;
+  let error = '';
+  try {
+    while (job.completed.length < job.parts.length && !job.pause) {
+      const index = job.completed.length;
+      const text = job.parts[index];
+      $('progress').textContent = '正在配音 · 第 ' + (index+1) + ' / ' + job.parts.length + ' 段';
+      try {
+        await generateTakes({...job.request,text});
+      } catch (err) {
+        if (!chooseTake()) throw err;
+        error = err.message;
+      }
+      const chosen = chooseTake() || takes.find(t=>t.report);
+      if (!chosen) throw new Error('本段没有可用的配音。');
+      const audio = await readSegment(chosen.audio);
+      job.completed.push({...audio,text,report:chosen.report,label:takeLabel(chosen)});
+      releaseTakes();
+      if (error) break;
+    }
+  } catch (err) {
+    error = err.message;
+  } finally {
+    releaseTakes();
+    job.running = false;
+    const count = job.completed.length;
+    const done = count === job.parts.length;
+    const remaining = job.completed.filter(part=>part.label!=='未见异常').length;
+    $('progress').textContent = '已完成 ' + count + ' / ' + job.parts.length + ' 段';
+    $('pauseScript').textContent = '继续配音';
+    $('pauseScript').disabled = false;
+    $('narrationControls').hidden = done;
+    $('action').textContent = '重新生成配音';
+    renderNarration();
+    const progress = done ? '已合并全部 ' + count + ' 段，可下载完整 WAV。' :
+      '配音已暂停。' + (count ? '可先下载已完成的 ' + count + ' 段。' : '');
+    message('status',progress + (remaining ? remaining + ' 段建议回听。' : '') + error,Boolean(error));
+  }
+}
+
+$('pauseScript').onclick = async () => {
+  if (!narration) return;
+  if (locked) {
+    if (!narration.running) return;
+    narration.pause = true;
+    $('pauseScript').disabled = true;
+    $('pauseScript').textContent = '准备暂停…';
+    return;
+  }
+  const consent = longMode ? $('longConsent').checked : $('rights').hidden || $('consent').checked;
+  if (!consent) return message('status','请先确认录音授权。',true);
+  lock(true);
+  pauseAudio();
+  try { await runNarration(); }
+  finally { lock(false); }
+};

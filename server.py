@@ -23,6 +23,7 @@ URL = f"http://{ADDRESS}"
 ASSETS = {
     **{f"/take{n}.wav": (f"demo/{n}.wav", "audio/wav") for n in (1, 2, 3)},
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/narration.js": ("narration.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/demo.wav": ("demo/output.wav", "audio/wav"),
@@ -122,7 +123,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.message("无法读写本机声音库，请检查磁盘空间和目录权限。", 500)
             return
-        if not busy.acquire(blocking=False):
+        # A follow-up segment can arrive just before the previous response releases the lock.
+        if not busy.acquire(timeout=.75):
             return self.message("正在处理另一段录音，请稍后重试。", 409)
         try:
             self.connection.settimeout(60)

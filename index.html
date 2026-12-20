@@ -6,6 +6,7 @@
 <title>声间 · 本地配音</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
+<script defer src="narration.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -76,7 +77,8 @@
     </section>
     <section class="panel compose">
       <div class="row"><h2>配音台词</h2><button id="example" class="plain">换一句</button></div>
-      <div class="editor"><textarea id="script" aria-label="配音台词" maxlength="120" placeholder="写下想让这个声音说的话…">昨晚的雨停了，山谷里升起了薄雾。我们出发吧！</textarea><span id="length"></span></div>
+      <div class="editor"><textarea id="script" aria-label="配音台词" aria-describedby="scriptInfo" placeholder="写下想让这个声音说的话…">昨晚的雨停了，山谷里升起了薄雾。我们出发吧！</textarea><span id="length"></span></div>
+      <p id="scriptInfo">最多 3000 字。长台词将按句分段配音，合并为一份 WAV。</p>
       <section class="scene">
         <div class="row"><label for="context">剧情与角色 <small>选填</small></label><button id="sceneDemo" class="plain">载入示例台词和剧情</button></div>
         <textarea id="context" maxlength="900" placeholder="谁在说话？刚发生了什么？可贴前后对白，这些内容不会被朗读。"></textarea>
@@ -94,10 +96,15 @@
 
       <button class="primary" id="create"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="action">生成配音</span></button>
       <p id="status" role="status">AI 会检查台词、音色和语气，有疑点时先试最多 3 版，再按需自动微调最多 4 次。</p>
+      <div class="row" id="narrationControls" hidden>
+        <span id="progress" role="status"></span>
+        <button class="plain" id="pauseScript">本段完成后暂停</button>
+      </div>
       <div id="result" hidden>
         <div class="row"><strong>我的配音</strong><a id="save" download="声间-AI配音.wav">下载 WAV</a></div>
         <div id="versions" role="group" aria-label="选择配音版本" hidden></div>
         <audio controls id="output"></audio>
+        <div id="chapters" hidden></div>
         <p id="adjustment" hidden></p>
         <button id="refine" class="plain" hidden>基于这版微调</button>
         <section id="inspection" aria-labelledby="reviewTitle">

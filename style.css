@@ -121,3 +121,11 @@ footer {padding:26px 0}
 #saveLong {background:#25352c;color:white;border-radius:10px;font-size:14px;padding:11px 14px}
 #longStore small {display:block;margin-top:8px}
 #longStatus.error,#longSaved.error {color:var(--accent)}
+#script.longText {min-height:230px}
+#scriptInfo,#progress {font-size:13px;color:var(--muted)}
+#scriptInfo {margin:-9px 0 16px}
+#length.error,#scriptInfo.error {color:var(--accent)}
+#narrationControls {margin-top:10px}
+#chapters {max-height:190px;overflow:auto;margin-top:12px}
+#chapters button {display:block;width:100%;text-align:left;font-size:13px;padding:9px;border-radius:8px;overflow-wrap:anywhere}
+#chapters button[aria-pressed=true] {background:#fff1eb;color:#963820}

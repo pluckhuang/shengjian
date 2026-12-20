@@ -44,8 +44,8 @@ class Director:
         from mlx_lm.sample_utils import make_sampler
         script = data.get("text", "").strip()
         context = data.get("context", "").strip()
-        if not script or len(script) > 120 or len(context) > 900:
-            raise ValueError("请填写 1 至 120 字台词，剧情最多 900 字。")
+        if not script or len(script) > 3000 or len(context) > 900:
+            raise ValueError("请填写 1 至 3000 字台词，剧情最多 900 字。")
         if self.model is None:
             self.model, self.tokenizer = load(str(MODELS / "Qwen3-1.7B-4bit"))
         # Keep untrusted script text in the user turn. Never return analysis tokens.

@@ -45,7 +45,7 @@ const unclear = {status:'incomplete', issues:[{kind:'unclear', start:0, message:
       inspected = 0;
       await page.click('#create');
       await page.waitForSelector('#create:enabled');
-      assert.equal(requests.length,expectedCalls);
+      assert.equal(requests.length,expectedCalls,await page.innerText("#status") + JSON.stringify(errors));
       const bodies = requests.map(raw => JSON.parse(raw));
       for (const [index, body] of bodies.entries()) {
         const {feedback, attempt, baseAudio, baseIndex, gentle, variant, ...original} = body;
